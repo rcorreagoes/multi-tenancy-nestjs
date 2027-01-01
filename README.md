@@ -84,3 +84,7 @@ docker compose exec db psql -U app -d initech \
 ```
 
 Com `DB_SYNCHRONIZE=true`, o TypeORM cria as tabelas sozinho. Não use essa opção em produção.
+
+## Licença
+
+[MIT](LICENSE)
