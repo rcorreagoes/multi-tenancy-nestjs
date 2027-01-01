@@ -1,71 +1,53 @@
-import { BadRequestException, MiddlewareConsumer, Module, Scope } from '@nestjs/common';
-import { InjectRepository, TypeOrmModule } from '@nestjs/typeorm';
-import { User } from 'src/user/user.entity';
-import { DataSource, Repository } from 'typeorm';
-import { Tenant } from './tenant.entity';
-export const TENANT_CONNECTION = 'TENANT_CONNECTION';
-export let createdConnection // variável de conexão
+import { type DynamicModule, Module, Scope } from '@nestjs/common';
+import { REQUEST } from '@nestjs/core';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import type { Request } from 'express';
+import { Tenant } from './catalog/tenant.entity.js';
+import { TenantRepository } from './catalog/tenant.repository.js';
+import { TypeOrmTenantRepository } from './catalog/typeorm-tenant.repository.js';
+import { CachedTenantConnectionProvider } from './connection/cached-tenant-connection.provider.js';
+import {
+  PostgresTenantDataSourceFactory,
+  TENANT_ENTITIES,
+  type TenantEntities,
+} from './connection/postgres-tenant-data-source.factory.js';
+import { TenantConnectionProvider } from './connection/tenant-connection.provider.js';
+import { TenantDataSourceFactory } from './connection/tenant-data-source.factory.js';
+import { HeaderTenantIdentifier } from './identification/header-tenant-identifier.js';
+import { TenantIdentifier } from './identification/tenant-identifier.js';
+import { TenantConnectionResolver } from './tenant-connection.resolver.js';
+import { TENANT_CONNECTION } from './tenant.constants.js';
 
-@Module({
-  imports: [TypeOrmModule.forFeature([Tenant])],
-  providers: [
-    {
-      provide: TENANT_CONNECTION,
-      scope: Scope.REQUEST,
-      useFactory: async () => {
-        // retorna a conexão do host que fez a requisição
-        return createdConnection
-      }
-    }
-  ],
-  exports: [ TENANT_CONNECTION ]
-})
-
+@Module({})
 export class TenantModule {
-  constructor(@InjectRepository(Tenant)
-                private readonly tenantRepository: Repository<Tenant>) { }
-
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(async (req, res, next) => {
-        
-        // retorna o esquema do solicitente
-        const tenant: Tenant = await this.tenantRepository.findOne(({ where: { host: req.headers.sys } }));
-
-        if (!tenant) {
-          throw new BadRequestException(
-            'Database Connection Error',
-            'There is a Error with the Database!',
-          );
-        }
-
-        try {
-          createdConnection(tenant.name);    
-          next();
-        } catch (e) {
-          // cria a conexão
-          createdConnection = new DataSource({
-            name: tenant.name,
-            type: "mysql",
-            host: "localhost",
-            port: 3306,
-            username: 'root',
-            password: 'password',
-            database: tenant.name,
-            entities: [ User ],
-            synchronize: true,
-          })
-          await createdConnection.connect()
-          
-          if (createdConnection) {
-            next();
-          } else {
-            throw new BadRequestException(
-              'Database Connection Error',
-              'There is a Error with the Database!',
-            );
-          }
-        }
-      }).forRoutes('*');
+  /** @param entities entidades que existem no banco de cada tenant */
+  static forRoot(entities: TenantEntities): DynamicModule {
+    return {
+      module: TenantModule,
+      global: true,
+      imports: [TypeOrmModule.forFeature([Tenant])],
+      providers: [
+        { provide: TENANT_ENTITIES, useValue: entities },
+        { provide: TenantIdentifier, useClass: HeaderTenantIdentifier },
+        { provide: TenantRepository, useClass: TypeOrmTenantRepository },
+        {
+          provide: TenantDataSourceFactory,
+          useClass: PostgresTenantDataSourceFactory,
+        },
+        {
+          provide: TenantConnectionProvider,
+          useClass: CachedTenantConnectionProvider,
+        },
+        TenantConnectionResolver,
+        {
+          provide: TENANT_CONNECTION,
+          scope: Scope.REQUEST,
+          inject: [REQUEST, TenantConnectionResolver],
+          useFactory: (request: Request, resolver: TenantConnectionResolver) =>
+            resolver.resolve(request),
+        },
+      ],
+      exports: [TENANT_CONNECTION],
+    };
   }
 }

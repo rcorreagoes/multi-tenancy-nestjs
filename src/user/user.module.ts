@@ -1,11 +1,14 @@
 import { Module } from '@nestjs/common';
-import { UserService } from './user.service';
-import { UserController } from './user.controller';
-import { TenantModule } from '../tenant/tenant.module';
+import { TypeOrmUserRepository } from './typeorm-user.repository.js';
+import { UserController } from './user.controller.js';
+import { UserRepository } from './user.repository.js';
+import { UserService } from './user.service.js';
 
 @Module({
-  imports: [TenantModule],
   controllers: [UserController],
-  providers: [UserService]
+  providers: [
+    UserService,
+    { provide: UserRepository, useClass: TypeOrmUserRepository },
+  ],
 })
 export class UserModule {}
